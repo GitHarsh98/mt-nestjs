@@ -1,158 +1,119 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
+import { Repository } from 'typeorm';
+import { User } from './entities/user.entity';
+import { CreateUserDto } from './dto/create.user.dto';
+import { TenancyService } from '../tenancy/tenancy.service';
+import { TenantService } from '../tenant/tenant.service';
 import * as bcrypt from 'bcrypt';
 
-import {
-  exclude,
-  getPagination,
-  getSearchField,
-} from 'src/common/helpers/db.helper';
-import { CreateUserDto, GetAllUsersDto } from './users.dto';
-import { ApplicationLogsService } from 'src/application-logs/application-logs.service';
-import { LogAction, LogModal } from 'src/common/constants/logs.constants';
-
-const prisma = new PrismaClient();
-type T = any;
 @Injectable()
 export class UsersService {
-  constructor(private applicationLogs: ApplicationLogsService) {}
-  async getUsers(getAllUsersDto: GetAllUsersDto) {
-    try {
-      const { page, pageSize, search, sort, sortBy } = getAllUsersDto;
+  constructor(
+    private readonly tenancyService: TenancyService,
+    private readonly tenantService: TenantService,
+  ) {}
 
-      const orderBy = {};
-      if (sort && sortBy) {
-        orderBy[sortBy] = sort;
-      }
-
-      const { data, pagination } = await getPagination({
-        page,
-        pageSize,
-        module: prisma.users,
-        args: {
-          orderBy,
-          select: exclude('Users', [
-            'password',
-            'id',
-            'UserToken',
-            'ApplicationLogs',
-          ]),
-          where: {
-            OR: getSearchField(
-              ['first_name', 'last_name', 'email', 'phone_number'],
-              search,
-            ),
-          },
-        },
-      });
-
-      if (!data) {
-        throw new HttpException(
-          {
-            status: HttpStatus.INTERNAL_SERVER_ERROR,
-            error: true,
-            data: [],
-            message: 'Not able to get users list.',
-          },
-          HttpStatus.INTERNAL_SERVER_ERROR,
-        );
-      }
-      if (data && data.length <= 0) {
-        return {
-          pagination,
-          status: HttpStatus.NOT_FOUND,
-          error: false,
-          data: [],
-          message: 'Users not found.',
-        };
-      }
-      return {
-        data,
-        pagination,
-        status: HttpStatus.OK,
-        error: false,
-        message: 'Users fetch successfully.',
-      };
-    } catch {
-      throw new HttpException(
-        {
-          status: HttpStatus.INTERNAL_SERVER_ERROR,
-          error: true,
-          data: [],
-          message: 'Internal Server error.',
-        },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
+  private async getTenantRepository(): Promise<Repository<User>> {
+    const tenantId = this.tenancyService.getTenantId();
+    const tenant = await this.tenantService.findTenantById(tenantId);
+    const dataSource = await this.tenancyService.getTenantDataSource(
+      tenant.database_name,
+    );
+    return dataSource.getRepository(User);
   }
 
-  async createUser(
-    createUserDto: CreateUserDto,
-    ip: string,
-    requesterId: string,
-  ) {
-    try {
-      const { phone_number, email, password } = createUserDto;
+  async createUser(createUserDto: CreateUserDto): Promise<User> {
+    const userRepository = await this.getTenantRepository();
 
-      const existingUser = await prisma.users.findFirst({
-        where: {
-          OR: [{ phone_number }, { email }],
-        },
-      });
+    // Check if user already exists
+    const existingUser = await userRepository.findOne({
+      where: { email: createUserDto.email },
+    });
 
-      if (existingUser) {
-        return {
-          status: HttpStatus.BAD_REQUEST,
-          error: false,
-          data: null,
-          message: 'User already exist in system.',
-        };
-      }
-
-      const hashedPassword = await bcrypt.hash(password, 10);
-      const user: { [x: string]: T } = await prisma.users.create({
-        data: { ...createUserDto, password: hashedPassword },
-        select: exclude('Users', [
-          'id',
-          'password',
-          'UserToken',
-          'ApplicationLogs',
-        ]),
-      });
-      if (!user) {
-        throw new HttpException(
-          {
-            status: HttpStatus.INTERNAL_SERVER_ERROR,
-            error: true,
-            data: [],
-            message: 'Not able to create User.',
-          },
-          HttpStatus.INTERNAL_SERVER_ERROR,
-        );
-      }
-      this.applicationLogs.createLogs({
-        user_id: requesterId,
-        action: LogAction.CREATE_USER,
-        ip,
-        message: `New User Signed Up Successfully: ${user.first_name} ${user.last_name}`,
-        module: LogModal.USER,
-      });
-      return {
-        status: HttpStatus.CREATED,
-        error: false,
-        data: user,
-        message: 'Users created successfully.',
-      };
-    } catch (error) {
-      throw new HttpException(
-        {
-          status: error?.response?.status ?? HttpStatus.INTERNAL_SERVER_ERROR,
-          error: true,
-          data: null,
-          message: error?.response?.message ?? 'Internal Server Error',
-        },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+    if (existingUser) {
+      throw new ConflictException('User with this email already exists');
     }
+
+    // Hash password
+    const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
+
+    const user = userRepository.create({
+      ...createUserDto,
+      password: hashedPassword,
+    });
+
+    return userRepository.save(user);
+  }
+
+  async findAllUsers(): Promise<User[]> {
+    const userRepository = await this.getTenantRepository();
+    return userRepository.find({
+      select: [
+        'id',
+        'first_name',
+        'last_name',
+        'email',
+        'phone',
+        'role',
+        'is_active',
+        'created_at',
+        'updated_at',
+      ],
+      order: { created_at: 'DESC' },
+    });
+  }
+
+  async findUserById(id: string): Promise<User> {
+    const userRepository = await this.getTenantRepository();
+    const user = await userRepository.findOne({
+      where: { id },
+      select: [
+        'id',
+        'first_name',
+        'last_name',
+        'email',
+        'phone',
+        'role',
+        'is_active',
+        'created_at',
+        'updated_at',
+      ],
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    return user;
+  }
+
+  async updateUser(
+    id: string,
+    updateData: Partial<CreateUserDto>,
+  ): Promise<User> {
+    const userRepository = await this.getTenantRepository();
+    const user = await this.findUserById(id);
+
+    if (updateData.password) {
+      updateData.password = await bcrypt.hash(updateData.password, 10);
+    }
+
+    Object.assign(user, updateData);
+    return userRepository.save(user);
+  }
+
+  async deleteUser(id: string): Promise<void> {
+    const userRepository = await this.getTenantRepository();
+    const user = await this.findUserById(id);
+    await userRepository.remove(user);
+  }
+
+  async getUserCount(): Promise<number> {
+    const userRepository = await this.getTenantRepository();
+    return userRepository.count();
   }
 }

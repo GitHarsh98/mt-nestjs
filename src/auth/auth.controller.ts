@@ -39,12 +39,8 @@ export class AuthController {
   @Post('login')
   async signIn(@Body() loginDto: LoginDto, @Ip() ip, @Res() res: Response) {
     try {
-      const result = await this.authService.signIn(loginDto, ip);
-      if (result.error) {
-        return res
-          .status(result.status ?? HttpStatus.INTERNAL_SERVER_ERROR)
-          .json(result);
-      }
+      const result = await this.authService.signIn();
+
       return res.status(HttpStatus.OK).json(result);
     } catch (error) {
       return res
@@ -70,11 +66,8 @@ export class AuthController {
   @Delete('logout')
   async logout(@Body() logoutDto: LogoutDto, @Res() res: Response) {
     try {
-      const { token } = logoutDto;
-      const result = await this.authService.logout(token);
-      if (result.error) {
-        return res.status(HttpStatus.BAD_GATEWAY).json(result);
-      }
+      const result = await this.authService.logout();
+
       return res.status(HttpStatus.OK).json(result);
     } catch (error) {
       return res
