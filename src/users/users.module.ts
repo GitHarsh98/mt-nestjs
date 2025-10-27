@@ -1,18 +1,11 @@
-import { MiddlewareConsumer, Module } from '@nestjs/common';
-
+import { Module } from '@nestjs/common';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
-import { ApplicationLogsService } from 'src/application-logs/application-logs.service';
-import { LoggerMiddleware } from 'src/common/middleware/log.middleware';
+import { TenantModule } from '../tenant/tenant.module';
 
 @Module({
-  imports: [],
-  providers: [UsersService, ApplicationLogsService],
+  imports: [TenantModule],
   controllers: [UsersController],
-  exports: [UsersService],
+  providers: [UsersService],
 })
-export class UsersModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(LoggerMiddleware).forRoutes(UsersController);
-  }
-}
+export class UsersModule {}

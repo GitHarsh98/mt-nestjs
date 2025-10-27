@@ -1,105 +1,70 @@
-import { Request, Response } from 'express';
+/* eslint-disable @typescript-eslint/no-unused-vars */
 import {
-  Body,
   Controller,
   Get,
+  Post,
+  Put,
+  Delete,
+  Body,
+  Param,
+  UseInterceptors,
   HttpCode,
   HttpStatus,
-  Ip,
-  Post,
-  Query,
-  Req,
-  Res,
-  UseGuards,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiResponse,
-  ApiTags,
-} from '@nestjs/swagger';
-
 import { UsersService } from './users.service';
-import { CreateUserDto, GetAllUsersDto } from './users.dto';
-import { JwtAuthGuard } from 'src/auth/auth.guard';
+import { CreateUserDto } from './dto/create.user.dto';
+import { User } from './entities/user.entity';
+import { TenantInterceptor } from '../common/interceptors/tenant.interceptor';
+import { TenantId } from '../common/decorators/tenant.decorator';
 
-type T = any;
-@ApiTags('User')
 @Controller('users')
+@UseInterceptors(TenantInterceptor)
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(private readonly userService: UsersService) {}
 
-  @ApiOperation({ summary: 'Get Users list' })
-  @ApiResponse({ status: 200, description: 'Users fetch successfully.' })
-  @ApiResponse({
-    status: 401,
-    description: 'You are Unauthorized to lobed in.',
-  })
-  @ApiResponse({ status: 500, description: 'Internal server error.' })
-  @ApiBearerAuth()
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(JwtAuthGuard)
-  @Get()
-  async getAllUsers(
-    @Query() getAllUsersDto: GetAllUsersDto,
-    @Res() res: Response,
-  ) {
-    try {
-      const result = await this.usersService.getUsers(getAllUsersDto);
-      if (result.error) {
-        return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json(result);
-      }
-      return res.status(HttpStatus.OK).json(result);
-    } catch (error) {
-      return res
-        .status(error.status ?? HttpStatus.INTERNAL_SERVER_ERROR)
-        .json({ message: 'Internal Server Error.', error });
-    }
-  }
-
-  @ApiOperation({ summary: 'Create User' })
-  @ApiResponse({
-    status: HttpStatus.CREATED,
-    description: 'Users created successfully.',
-  })
-  @ApiResponse({
-    status: HttpStatus.INTERNAL_SERVER_ERROR,
-    description: 'Not able to create User.',
-  })
-  @ApiResponse({
-    status: HttpStatus.UNAUTHORIZED,
-    description: 'Authentication failed. Please log in again.',
-  })
-  @ApiResponse({
-    status: HttpStatus.BAD_REQUEST,
-    description: 'User already exist in system.',
-  })
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
   @Post()
+  @HttpCode(HttpStatus.CREATED)
   async createUser(
     @Body() createUserDto: CreateUserDto,
-    @Req() req: Request,
-    @Res() res: Response,
-    @Ip() ip,
-  ) {
-    try {
-      const { uuid }: T = req.user;
-      const result = await this.usersService.createUser(
-        createUserDto,
-        ip,
-        uuid,
-      );
-      if (result.error) {
-        return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json(result);
-      }
-      return res.status(HttpStatus.CREATED).json(result);
-    } catch (error) {
-      return res.status(error.status ?? HttpStatus.INTERNAL_SERVER_ERROR).json({
-        status: HttpStatus.INTERNAL_SERVER_ERROR,
-        error: true,
-        message: 'Internal Server Error.',
-      });
-    }
+    @TenantId() tenantId: string,
+  ): Promise<User> {
+    return this.userService.createUser(createUserDto);
+  }
+
+  @Get()
+  async getAllUsers(@TenantId() tenantId: string): Promise<User[]> {
+    return this.userService.findAllUsers();
+  }
+
+  @Get('count')
+  async getUserCount(@TenantId() tenantId: string): Promise<{ count: number }> {
+    const count = await this.userService.getUserCount();
+    return { count };
+  }
+
+  @Get(':id')
+  async getUserById(
+    @Param('id') id: string,
+    @TenantId() tenantId: string,
+  ): Promise<User> {
+    return this.userService.findUserById(id);
+  }
+
+  @Put(':id')
+  async updateUser(
+    @Param('id') id: string,
+    @Body() updateData: Partial<CreateUserDto>,
+    @TenantId() tenantId: string,
+  ): Promise<User> {
+    return this.userService.updateUser(id, updateData);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteUser(
+    @Param('id') id: string,
+    @TenantId() tenantId: string,
+  ): Promise<void> {
+    return this.userService.deleteUser(id);
   }
 }
